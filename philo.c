@@ -1,4 +1,5 @@
 // REFERENCES:
+// https://en.wikipedia.org/wiki/Philo_Farnsworth
 // https://stackoverflow.com/questions/596216/formula-to-determine-perceived-brightness-of-rgb-color
 // https://scratchapixel.com/lessons/digital-imaging/digital-images/display-image-to-screen.html
 
