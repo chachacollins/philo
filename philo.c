@@ -1,7 +1,246 @@
+#include <glad/glad.h>
+#include <GLFW/glfw3.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <assert.h>
+#include <errno.h>
+#include <string.h>
+
+#define SCALE 100
+#define SCREEN_WIDTH 16*SCALE
+#define SCREEN_HEIGHT 9*SCALE
+#define SCREEN_TITLE  "PHILO"
+
+#define RED   (Color){255, 0, 0, 255}
+#define BLACK (Color){0, 0, 0, 255}
+
+typedef struct {
+    GLFWwindow *window;
+    int width;
+    int height;
+} CGLW;
+
+static CGLW state = {0};
+
+typedef struct {
+    unsigned char r,g,b,a;
+} Color;
+
+typedef struct {
+    float x,y,z,w;
+}Vec4;
+
+typedef struct {
+    unsigned int id;
+} Shader;
+
+const char* read_file(const char* file_path)
+{
+    assert(file_path != NULL);
+    FILE *file = fopen(file_path, "rb");
+    if(file == NULL)
+    {
+        fprintf(stderr, "ERROR: could not open file %s because %s", file_path, strerror(errno));
+        return NULL;
+    }
+    if(fseek(file, 0L, SEEK_END) < 0)
+    {
+        fprintf(stderr, "ERROR: could not seek file %s because %s", file_path, strerror(errno));
+        fclose(file);
+        return NULL;
+    }
+    long file_size = ftell(file);
+    if(file_size < 0)
+    {
+        fprintf(stderr, "ERROR: could not ftell file %s because %s", file_path, strerror(errno));
+        fclose(file);
+        return NULL;
+    }
+    if(fseek(file, 0L, SEEK_SET) < 0)
+    {
+        fprintf(stderr, "ERROR: could not seek file %s because %s", file_path, strerror(errno));
+        fclose(file);
+        return NULL;
+    }
+    char* buffer = (char*) malloc(file_size + 1);
+    if(buffer == NULL)
+    {
+        fprintf(stderr, "ERROR: could not allocate buffer to hold contents for file %s because %s", file_path, strerror(errno));
+        fclose(file);
+        return NULL;
+
+    }
+    size_t read_bytes = fread(buffer, sizeof(char), file_size, file);
+    if(read_bytes != (size_t) file_size)
+    {
+        free(buffer);
+        fclose(file);
+        fprintf(stderr, "failed to read all bytes of %s, expected: %zu but read %zu", file_path, file_size, read_bytes);
+        return NULL;
+    }
+    *(buffer+file_size) = '\0';
+    fclose(file);
+    return buffer;
+}
+
+Shader LoadShader(const char* vert_path, const char* frag_path)
+{
+    Shader shader = {0};
+    const char* vert_shader_src = read_file(vert_path);
+    assert(vert_shader_src);
+    const char* frag_shader_src = read_file(frag_path);
+    assert(frag_shader_src);
+    GLuint vertex, fragment;
+    GLint success;
+#define BUF_SIZE 512
+    char info_log[BUF_SIZE];
+    vertex = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(vertex, 1, &vert_shader_src, NULL);
+    glCompileShader(vertex);
+    glGetShaderiv(vertex, GL_COMPILE_STATUS, &success);
+    if(!success)
+    {
+        glGetShaderInfoLog(vertex, BUF_SIZE, NULL, info_log);
+        fprintf(stderr,"ERROR: SHADER::VERTEX::COMPILATION_FAILED\n %s\n",info_log);
+    }
+    fragment = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(fragment, 1, &frag_shader_src, NULL);
+    glCompileShader(fragment);
+    glGetShaderiv(fragment, GL_COMPILE_STATUS, &success);
+    if(!success)
+    {
+        glGetShaderInfoLog(fragment, BUF_SIZE, NULL, info_log);
+        fprintf(stderr,"ERROR: SHADER::FRAGMENT::COMPILATION_FAILED\n %s\n",info_log);
+    }
+    shader.id = glCreateProgram();
+    glAttachShader(shader.id, vertex);
+    glAttachShader(shader.id, fragment);
+    glLinkProgram(shader.id);
+    glGetProgramiv(shader.id, GL_LINK_STATUS, &success);
+    if(!success)
+    {
+        glGetProgramInfoLog(shader.id, 512, NULL, info_log);
+        fprintf(stderr,"ERROR: SHADER::PROGRAM::LINKING_FAILED\n %s\n",info_log);
+    }
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    free((char*)vert_shader_src);
+    free((char*)frag_shader_src);
+    return shader;
+#undef BUF_SIZE
+}
+
+void framebuffer_size_callback(GLFWwindow *window, int width, int height)
+{
+    assert(window);
+    glViewport(0, 0, width, height);
+}
+
+void process_input(GLFWwindow *window)
+{
+    assert(window);
+    if(glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+    {
+        glfwSetWindowShouldClose(window, true);
+    }
+}
+
+void InitWindow(int width, int height, const char* title)
+{
+    glfwInit();
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    state.window = glfwCreateWindow(width, height, title, NULL, NULL);
+    if(state.window == NULL)
+    {
+        fprintf(stderr,"Failed to create GLFW window");
+        glfwTerminate();
+        exit(1);
+    }
+    glfwMakeContextCurrent(state.window);
+    if(!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
+    {
+        fprintf(stderr,"Failed to initialize GLAD");
+        exit(1);
+    }
+    glViewport(0, 0, width, height);
+    glfwSetFramebufferSizeCallback(state.window, framebuffer_size_callback);
+}
+
+bool WindowShouldClose(void)
+{
+    assert(state.window);
+    return glfwWindowShouldClose(state.window);
+}
+
+void CloseWindow(void)
+{
+    glfwTerminate();
+}
+
+void BeginDrawing(void)
+{
+    assert(state.window);
+    process_input(state.window);
+}
+
+void EndDrawing(void)
+{
+    assert(state.window);
+    glfwSwapBuffers(state.window);
+    glfwPollEvents();
+}
+
+Vec4 normalize_color(Color color)
+{
+    return (Vec4) {
+        .x = color.r / 255.0f,
+        .y = color.g / 255.0f,
+        .z = color.b / 255.0f,
+        .w = color.a / 255.0f,
+    };
+}
+
+void ClearBackground(Color color)
+{
+    Vec4 norm = normalize_color(color);
+    glClearColor(norm.x, norm.y, norm.z, norm.w);
+    glClear(GL_COLOR_BUFFER_BIT);
+}
 
 int main(void)
 {
-    printf("Hello world\n");
+    float vertices[] = {
+        -0.5f, -0.5f, 0.0f,
+        0.5f, -0.5f, 0.0f,
+        0.0f, 0.5f, 0.0f
+    };
+
+    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_TITLE);
+
+    unsigned int VAO;
+    glGenVertexArrays(1, &VAO);
+    unsigned int VBO;
+    glGenBuffers(1, &VBO);
+    glBindVertexArray(VAO);
+    glBindBuffer(GL_ARRAY_BUFFER, VBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    Shader shader = LoadShader("vert.glsl", "frag.glsl");
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+
+    while(!WindowShouldClose())
+    {
+        BeginDrawing();
+        ClearBackground(BLACK);
+        glUseProgram(shader.id);
+        glBindVertexArray(VAO);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        EndDrawing();
+    }
+
+    CloseWindow();
     return 0;
 }
