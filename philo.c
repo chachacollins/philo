@@ -1,3 +1,7 @@
+// REFERENCES:
+// https://stackoverflow.com/questions/596216/formula-to-determine-perceived-brightness-of-rgb-color
+// https://scratchapixel.com/lessons/digital-imaging/digital-images/display-image-to-screen.html
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <stdio.h>
@@ -42,6 +46,7 @@ typedef struct {
 Image LoadImage(const char* filepath)
 {
     Image image = {0};
+    stbi_set_flip_vertically_on_load(true);
     unsigned char *data = stbi_load(filepath, &image.width, &image.height, &image.channels, 4);
     if (data)
     {
