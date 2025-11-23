@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <string.h>
+#include "stb_image.h"
 
 #define SCALE 100
 #define SCREEN_WIDTH 16*SCALE
@@ -17,8 +18,6 @@
 
 typedef struct {
     GLFWwindow *window;
-    int width;
-    int height;
 } CGLW;
 
 static CGLW state = {0};
@@ -34,6 +33,50 @@ typedef struct {
 typedef struct {
     unsigned int id;
 } Shader;
+
+typedef struct {
+    unsigned char* data;
+    int width, height, channels;
+} Image;
+
+Image LoadImage(const char* filepath)
+{
+    Image image = {0};
+    unsigned char *data = stbi_load(filepath, &image.width, &image.height, &image.channels, 4);
+    if (data)
+    {
+        image.data = data;
+    }
+    else
+    {
+        fprintf(stderr, "ERROR: failed to load image");
+    }
+    return image;
+}
+
+void ToGrayscale(Image *image)
+{
+    int total = image->width * image->height;
+    unsigned char *new_data = malloc(sizeof(unsigned char) * total);
+    assert(new_data);
+    for (int i = 0; i < total; i++)
+    {
+        int rgba_pos = i * 4;
+        float r = image->data[rgba_pos + 0] / 255.0f;
+        float g = image->data[rgba_pos + 1] / 255.0f;
+        float b = image->data[rgba_pos + 2] / 255.0f;
+        float gray = r * 0.299f + g * 0.587f + b * 0.114f;
+        new_data[i] = (unsigned char)(gray * 255.0f);
+    }
+    free(image->data);
+    image->data = new_data;
+}
+
+void FreeImage(Image image)
+{
+    free(image.data);
+    memset(&image, 0, sizeof(image));
+}
 
 const char* read_file(const char* file_path)
 {
@@ -131,6 +174,11 @@ Shader LoadShader(const char* vert_path, const char* frag_path)
 #undef BUF_SIZE
 }
 
+void UseShader(Shader shader)
+{
+    glUseProgram(shader.id);
+}
+
 void framebuffer_size_callback(GLFWwindow *window, int width, int height)
 {
     assert(window);
@@ -210,37 +258,75 @@ void ClearBackground(Color color)
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    if(argc < 2)
+    {
+        fprintf(stderr, "ERROR: not enough arguements passed in program\n");
+        fprintf(stderr, "Usage: philo path/to/image\n");
+        return -1;
+    }
     float vertices[] = {
-        -0.5f, -0.5f, 0.0f,
-        0.5f, -0.5f, 0.0f,
-        0.0f, 0.5f, 0.0f
+        // positions        // colors           // texture coords
+         0.5f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f,   1.0f, 1.0f,   // top right
+         0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f,   1.0f, 0.0f,   // bottom right
+        -0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f,   0.0f, 0.0f,   // bottom left
+        -0.5f,  0.5f, 0.0f, 1.0f, 1.0f, 0.0f,   0.0f, 1.0f    // top left
+    };
+    
+    unsigned int indices[] = {
+        0, 1, 3,   // first triangle
+        1, 2, 3    // second triangle
     };
 
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_TITLE);
 
-    unsigned int VAO;
+    Image image = LoadImage(argv[1]);
+    if(!image.data)
+    {
+        glfwTerminate();
+        return -1;
+    }
+    ToGrayscale(&image);
+    unsigned int texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, image.width, image.height, 0, GL_RED, GL_UNSIGNED_BYTE, image.data);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    FreeImage(image);
+
+    unsigned int VAO, VBO, EBO;
     glGenVertexArrays(1, &VAO);
-    unsigned int VBO;
     glGenBuffers(1, &VBO);
+    glGenBuffers(1, &EBO);
     glBindVertexArray(VAO);
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    Shader shader = LoadShader("vert.glsl", "frag.glsl");
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, EBO);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    Shader shader = LoadShader("vert.glsl", "frag.glsl");
 
     while(!WindowShouldClose())
     {
         BeginDrawing();
         ClearBackground(BLACK);
-        glUseProgram(shader.id);
+        UseShader(shader);
         glBindVertexArray(VAO);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glBindVertexArray(VAO);
+        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
         EndDrawing();
     }
-
     CloseWindow();
     return 0;
 }
