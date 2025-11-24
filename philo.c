@@ -14,11 +14,10 @@
 #include "stb_image.h"
 
 #define SCALE 100
-#define SCREEN_WIDTH 16*SCALE
+#define SCREEN_WIDTH 20*SCALE
 #define SCREEN_HEIGHT 9*SCALE
-#define SCREEN_TITLE  "PHILO"
+#define SCREEN_TITLE "PHILO"
 
-#define RED   (Color){255, 0, 0, 255}
 #define BLACK (Color){0, 0, 0, 255}
 
 typedef struct {
@@ -52,30 +51,38 @@ Image LoadImage(const char* filepath)
     if (data)
     {
         image.data = data;
+        image.channels = 4;
     }
     else
     {
-        fprintf(stderr, "ERROR: failed to load image");
+        fprintf(stderr, "ERROR: failed to load image %s\n", filepath);
     }
     return image;
 }
 
 void ToGrayscale(Image *image)
 {
-    int total = image->width * image->height;
-    unsigned char *new_data = malloc(sizeof(unsigned char) * total);
+    int total_pixels = image->width * image->height;
+    unsigned char *new_data = malloc(sizeof(unsigned char) * total_pixels);
     assert(new_data);
-    for (int i = 0; i < total; i++)
+    for (int i = 0; i < total_pixels; i++)
     {
         int rgba_pos = i * 4;
+        if (image->data == NULL) {
+            fprintf(stderr, "ERROR: Image data is NULL in ToGrayscale.\n");
+            free(new_data);
+            return;
+        }
         float r = image->data[rgba_pos + 0] / 255.0f;
         float g = image->data[rgba_pos + 1] / 255.0f;
         float b = image->data[rgba_pos + 2] / 255.0f;
         float gray = r * 0.299f + g * 0.587f + b * 0.114f;
         new_data[i] = (unsigned char)(gray * 255.0f);
     }
+
     free(image->data);
     image->data = new_data;
+    image->channels = 1;
 }
 
 void FreeImage(Image image)
@@ -90,42 +97,37 @@ const char* read_file(const char* file_path)
     FILE *file = fopen(file_path, "rb");
     if(file == NULL)
     {
-        fprintf(stderr, "ERROR: could not open file %s because %s", file_path, strerror(errno));
+        fprintf(stderr, "ERROR: could not open file %s because %s\n", file_path, strerror(errno));
         return NULL;
     }
     if(fseek(file, 0L, SEEK_END) < 0)
     {
-        fprintf(stderr, "ERROR: could not seek file %s because %s", file_path, strerror(errno));
         fclose(file);
         return NULL;
     }
     long file_size = ftell(file);
     if(file_size < 0)
     {
-        fprintf(stderr, "ERROR: could not ftell file %s because %s", file_path, strerror(errno));
         fclose(file);
         return NULL;
     }
     if(fseek(file, 0L, SEEK_SET) < 0)
     {
-        fprintf(stderr, "ERROR: could not seek file %s because %s", file_path, strerror(errno));
         fclose(file);
         return NULL;
     }
     char* buffer = (char*) malloc(file_size + 1);
     if(buffer == NULL)
     {
-        fprintf(stderr, "ERROR: could not allocate buffer to hold contents for file %s because %s", file_path, strerror(errno));
         fclose(file);
         return NULL;
-
     }
     size_t read_bytes = fread(buffer, sizeof(char), file_size, file);
     if(read_bytes != (size_t) file_size)
     {
         free(buffer);
         fclose(file);
-        fprintf(stderr, "failed to read all bytes of %s, expected: %zu but read %zu", file_path, file_size, read_bytes);
+        fprintf(stderr, "failed to read all bytes of %s, expected: %zu but read %zu\n", file_path, (size_t)file_size, read_bytes);
         return NULL;
     }
     *(buffer+file_size) = '\0';
@@ -137,9 +139,10 @@ Shader LoadShader(const char* vert_path, const char* frag_path)
 {
     Shader shader = {0};
     const char* vert_shader_src = read_file(vert_path);
-    assert(vert_shader_src);
+    if (!vert_shader_src) { return shader; }
     const char* frag_shader_src = read_file(frag_path);
-    assert(frag_shader_src);
+    if (!frag_shader_src) { free((char*)vert_shader_src); return shader; }
+
     GLuint vertex, fragment;
     GLint success;
 #define BUF_SIZE 512
@@ -151,7 +154,7 @@ Shader LoadShader(const char* vert_path, const char* frag_path)
     if(!success)
     {
         glGetShaderInfoLog(vertex, BUF_SIZE, NULL, info_log);
-        fprintf(stderr,"ERROR: SHADER::VERTEX::COMPILATION_FAILED\n %s\n",info_log);
+        fprintf(stderr,"ERROR: SHADER::VERTEX::COMPILATION_FAILED\n%s\n",info_log);
     }
     fragment = glCreateShader(GL_FRAGMENT_SHADER);
     glShaderSource(fragment, 1, &frag_shader_src, NULL);
@@ -160,7 +163,7 @@ Shader LoadShader(const char* vert_path, const char* frag_path)
     if(!success)
     {
         glGetShaderInfoLog(fragment, BUF_SIZE, NULL, info_log);
-        fprintf(stderr,"ERROR: SHADER::FRAGMENT::COMPILATION_FAILED\n %s\n",info_log);
+        fprintf(stderr,"ERROR: SHADER::FRAGMENT::COMPILATION_FAILED\n%s\n",info_log);
     }
     shader.id = glCreateProgram();
     glAttachShader(shader.id, vertex);
@@ -170,8 +173,9 @@ Shader LoadShader(const char* vert_path, const char* frag_path)
     if(!success)
     {
         glGetProgramInfoLog(shader.id, 512, NULL, info_log);
-        fprintf(stderr,"ERROR: SHADER::PROGRAM::LINKING_FAILED\n %s\n",info_log);
+        fprintf(stderr,"ERROR: SHADER::PROGRAM::LINKING_FAILED\n%s\n",info_log);
     }
+
     glDeleteShader(vertex);
     glDeleteShader(fragment);
     free((char*)vert_shader_src);
@@ -209,14 +213,15 @@ void InitWindow(int width, int height, const char* title)
     state.window = glfwCreateWindow(width, height, title, NULL, NULL);
     if(state.window == NULL)
     {
-        fprintf(stderr,"Failed to create GLFW window");
+        fprintf(stderr,"Failed to create GLFW window\n");
         glfwTerminate();
         exit(1);
     }
     glfwMakeContextCurrent(state.window);
     if(!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
-        fprintf(stderr,"Failed to initialize GLAD");
+        fprintf(stderr,"Failed to initialize GLAD\n");
+        glfwTerminate();
         exit(1);
     }
     glViewport(0, 0, width, height);
@@ -259,6 +264,7 @@ Vec4 normalize_color(Color color)
 
 void ClearBackground(Color color)
 {
+    assert(state.window);
     Vec4 norm = normalize_color(color);
     glClearColor(norm.x, norm.y, norm.z, norm.w);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -273,16 +279,16 @@ int main(int argc, char** argv)
         return -1;
     }
     float vertices[] = {
-        // positions        // colors           // texture coords
-         0.5f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f,   1.0f, 1.0f,   // top right
-         0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f,   1.0f, 0.0f,   // bottom right
-        -0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f,   0.0f, 0.0f,   // bottom left
-        -0.5f,  0.5f, 0.0f, 1.0f, 1.0f, 0.0f,   0.0f, 1.0f    // top left
+        // positions (Full screen quad -0.5 to 0.5) // colors          // texture coords
+        0.5f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f,   1.0f, 1.0f,    // top right
+        0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f,   1.0f, 0.0f,    // bottom right
+        -0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f,   0.0f, 0.0f,    // bottom left
+        -0.5f,  0.5f, 0.0f, 1.0f, 1.0f, 0.0f,   0.0f, 1.0f     // top left
     };
-    
+
     unsigned int indices[] = {
-        0, 1, 3,   // first triangle
-        1, 2, 3    // second triangle
+        0, 1, 3,    // first triangle
+        1, 2, 3     // second triangle
     };
 
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_TITLE);
@@ -293,16 +299,30 @@ int main(int argc, char** argv)
         glfwTerminate();
         return -1;
     }
-    ToGrayscale(&image);
-    unsigned int texture;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
+    unsigned int color_texture;
+    glGenTextures(1, &color_texture);
+    glBindTexture(GL_TEXTURE_2D, color_texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, image.width, image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.data);
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    ToGrayscale(&image);
+
+    unsigned int grayscale_texture;
+    glGenTextures(1, &grayscale_texture);
+    glBindTexture(GL_TEXTURE_2D, grayscale_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_RED);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, image.width, image.height, 0, GL_RED, GL_UNSIGNED_BYTE, image.data);
     glGenerateMipmap(GL_TEXTURE_2D);
+
     FreeImage(image);
 
     unsigned int VAO, VBO, EBO;
@@ -314,13 +334,15 @@ int main(int argc, char** argv)
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, EBO);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
     glEnableVertexAttribArray(2);
+
     Shader shader = LoadShader("vert.glsl", "frag.glsl");
+    int transformLoc = glGetUniformLocation(shader.id, "transform");
 
     while(!WindowShouldClose())
     {
@@ -328,11 +350,39 @@ int main(int argc, char** argv)
         ClearBackground(BLACK);
         UseShader(shader);
         glBindVertexArray(VAO);
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glBindVertexArray(VAO);
+
+        float color_transform[] = {
+            1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f,
+            -0.5f, 0.0f, 0.0f, 1.0f
+        };
+        glUniformMatrix4fv(transformLoc, 1, GL_FALSE, color_transform);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, color_texture); 
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+
+        float grayscale_transform[] = {
+            1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f,
+            0.5f, 0.0f, 0.0f, 1.0f
+        };
+        glUniformMatrix4fv(transformLoc, 1, GL_FALSE, grayscale_transform);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, grayscale_texture); 
+        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+
         EndDrawing();
     }
+    glDeleteVertexArrays(1, &VAO);
+    glDeleteBuffers(1, &VBO);
+    glDeleteBuffers(1, &EBO);
+    glDeleteProgram(shader.id);
+    glDeleteTextures(1, &color_texture);
+    glDeleteTextures(1, &grayscale_texture);
     CloseWindow();
     return 0;
 }
